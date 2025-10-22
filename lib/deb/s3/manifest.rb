@@ -102,6 +102,10 @@ class Deb::S3::Manifest
   def write_to_s3
     manifest = self.generate
 
+    if self.fail_if_exists && !self.skip_package_upload
+      ensure_packages_safe_to_upload!
+    end
+
     unless self.skip_package_upload
       # store any packages that need to be stored
       @packages_to_be_upload.each do |pkg|
@@ -131,6 +135,21 @@ class Deb::S3::Manifest
     gztemp.unlink
 
     nil
+  end
+
+  def ensure_packages_safe_to_upload!
+    @packages_to_be_upload.each do |pkg|
+      filename = pkg.url_filename(@codename)
+      obj = s3_exists?(filename)
+      next if obj == false
+
+      file_md5 = Digest::MD5.file(pkg.filename).to_s
+      remote_md5 = obj[:metadata] && obj[:metadata]['md5']
+      etag = obj[:etag].to_s.delete('"')
+      next if [remote_md5, etag].compact.include?(file_md5)
+
+      raise AlreadyExistsError, "file #{filename} already exists with different contents"
+    end
   end
 
   def hashfile(path)

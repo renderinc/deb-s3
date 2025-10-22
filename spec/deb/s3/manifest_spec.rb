@@ -67,4 +67,34 @@ describe Deb::S3::Manifest do
       @manifest.instance_variable_set(:@packages, [])
     end
   end
+
+  describe "#write_to_s3" do
+    it "checks for conflicting packages before uploading when fail_if_exists is true" do
+      @manifest.codename = "stable"
+      @manifest.component = "main"
+      @manifest.architecture = "amd64"
+      @manifest.cache_control = nil
+      @manifest.fail_if_exists = true
+
+      pkg = create_package(:name => "foo", :version => "1.0.0", :iteration => "1", :architecture => "amd64")
+
+      Tempfile.create("package") do |tempfile|
+        tempfile.write("original package data")
+        tempfile.flush
+        pkg.filename = tempfile.path
+
+        @manifest.add(pkg, preserve_versions=false)
+        conflict_path = pkg.url_filename(@manifest.codename)
+        conflict_response = { :etag => '"different"', :metadata => {} }
+
+        @manifest.stub :s3_exists?, ->(path) { path == conflict_path ? conflict_response : false } do
+          @manifest.stub :s3_store, ->(*) { flunk("s3_store should not be called when conflict detected") } do
+            _ {
+              @manifest.write_to_s3
+            }.must_raise Deb::S3::Utils::AlreadyExistsError
+          end
+        end
+      end
+    end
+  end
 end
